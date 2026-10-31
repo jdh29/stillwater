@@ -1,7 +1,7 @@
 /* Stillwater service worker.
    Bump CACHE (v1 -> v2 ...) whenever you upload a new index.html,
    so installed copies pick up the update. */
-var CACHE = 'stillwater-v7';
+var CACHE = 'stillwater-v8';
 var ASSETS = [
   './',
   './index.html',
@@ -37,10 +37,16 @@ self.addEventListener('fetch', function (e) {
   var url = new URL(req.url);
   if (url.origin !== self.location.origin) return;
 
+  var isAudio = url.pathname.indexOf('/audio/') !== -1;
+  function isHtml(r) {
+    return !!r && /text\/html/i.test(r.headers.get('content-type') || '');
+  }
+
   e.respondWith(
     caches.match(req, { ignoreSearch: true }).then(function (hit) {
+      if (isAudio && isHtml(hit)) hit = undefined;
       var net = fetch(req, { cache: 'no-cache' }).then(function (res) {
-        if (res && res.ok) {
+        if (res && res.ok && !(isAudio && isHtml(res))) {
           var copy = res.clone();
           caches.open(CACHE).then(function (c) { c.put(req, copy); });
         }
