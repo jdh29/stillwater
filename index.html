@@ -448,7 +448,10 @@ function normLang(l){return (l||'').replace('_','-');}
 function loadVoices(){
   if(!hasSpeech)return;
   var rank={'en-AU':0,'en-GB':1,'en-IE':2,'en-NZ':2,'en-ZA':2,'en-US':3};
-  voices=window.speechSynthesis.getVoices().filter(function(v){return /^en/i.test(v.lang);});
+  var NOVELTY=/^(Albert|Bad News|Bahh|Bells|Boing|Bubbles|Cellos|Good News|Fred|Jester|Junior|Kathy|Organ|Ralph|Superstar|Trinoids|Whisper|Wobble|Zarvox|Eddy|Flo|Grandma|Grandpa|Reed|Rocko|Sandy|Shelley)\b/i;
+  var all=window.speechSynthesis.getVoices().filter(function(v){return /^en/i.test(v.lang);});
+  voices=all.filter(function(v){return !NOVELTY.test(v.name);});
+  if(!voices.length){voices=all;}
   voices.sort(function(a,b){
     var ra=rank[normLang(a.lang)], rb=rank[normLang(b.lang)];
     ra=(ra===undefined)?4:ra; rb=(rb===undefined)?4:rb;
@@ -463,7 +466,7 @@ function loadVoices(){
   var cur=getVoice();
   if(cur){sel.value=cur.name;}
   $('voiceNote').textContent=voices.length?
-    'If you have downloaded enhanced voices in your device settings, they usually appear in this list.':
+    'Premium and enhanced voices installed on your device are not always shared with web apps. These are the standard voices available here.':
     'No English voices found yet. Spoken guidance will show as text only.';
 }
 function getVoice(){
