@@ -191,7 +191,39 @@ select option{color:#000}
 
 /* ================= Session scripts ================= */
 var SESSIONS=[
-{id:'settle',name:'Settle',length:'About 5 min',blurb:'A gentle arrival. Slow breaths, then softening the body.',steps:[
+{id:'full',name:'Full practice',length:'About 12 min',blurb:'Five practices in one session: calming sighs, breath counting, body scan, open awareness, and gratitude.',steps:[
+  {say:"Welcome. Find a comfortable seat or lie down, and let your eyes close. For the next while, there is nothing to achieve. We will move through five short practices, and I will explain each one as we begin.",after:6},
+  {say:"Let your body be held by whatever is beneath you. Let your hands rest, and let your face soften.",after:8},
+
+  {say:"Practice one: the calming sigh. Breathe in through your nose, then take a second, smaller sip of air on top. Then let a long, slow breath out through your mouth. The long exhale tells your body it is safe to settle. Follow the circle.",after:4},
+  {breath:{sigh:true,in:2,top:1,out:7,h2:1,cycles:5}},
+  {say:"Let your breathing return to normal, and notice any change in your body.",after:12},
+
+  {say:"Practice two: counting the breath. Breathe naturally. On each out breath, silently count, starting at one and going up to ten. When you reach ten, begin again at one. If you lose count, or find yourself thinking, that is fine. Just start again at one.",after:60},
+  {say:"Keep going. If you lost count, begin again at one.",after:60},
+  {say:"Now let the counting go, and simply rest in the breath.",after:12},
+
+  {say:"Practice three: the body scan. We will move your attention slowly from the feet to the head. Simply notice each area, without trying to change anything.",after:5},
+  {say:"Feel your feet, your ankles, and your legs. Notice warmth, weight, or tingling.",after:14},
+  {say:"Your hips and belly. Let your belly be soft, and let it move with the breath.",after:14},
+  {say:"Your chest, your back, and your shoulders. Breathe into any tightness, and let the shoulders fall.",after:14},
+  {say:"Your hands and arms, all the way to your fingertips.",after:10},
+  {say:"Your neck, your jaw, your eyes and forehead. Let everything smooth and soften.",after:14},
+  {say:"Now feel the whole body at once, resting and breathing.",after:18},
+
+  {say:"Practice four: open awareness, with noting. Let your attention rest on whatever is most present, whether that is a sound, a thought, or a feeling. Silently label it with a single word, such as hearing, thinking, or feeling. Then let it go, and wait for the next thing.",after:60},
+  {say:"If you get lost in a story, simply note thinking, and come back to the breath. Each time you notice, you are already back.",after:50},
+
+  {say:"Practice five: gratitude. Bring to mind three specific things you are thankful for from today or this week. Small things count.",after:6},
+  {say:"Take the first one. Picture it clearly, and notice how it feels in your body.",after:20},
+  {say:"Now a second.",after:20},
+  {say:"And a third. Let the feeling of thankfulness spread through your chest.",after:20},
+
+  {say:"Let the practice settle. Rest here, with nothing to do.",after:20},
+  {say:"Take a deeper breath, and begin to move your fingers and toes. Notice the room around you.",after:8},
+  {say:"When you are ready, open your eyes. Carry this steadiness with you into your day.",after:0}
+]},
+{id:'settle',name:'Settle',length:'About 4 min',blurb:'A gentle arrival. Slow breaths, then softening the body.',steps:[
   {say:"Welcome. Find a comfortable position, and let your eyes close, or rest your gaze softly on one spot.",after:5},
   {say:"There is nothing you need to do right now, and nowhere else you need to be.",after:6},
   {say:"Take a slow breath in through your nose.",after:3},
@@ -206,15 +238,7 @@ var SESSIONS=[
   {say:"Begin to deepen your breath. Gently move your fingers and your toes.",after:6},
   {say:"When you are ready, open your eyes. Carry this calm with you.",after:0}
 ]},
-{id:'box',name:'Box breath',length:'About 5 min',blurb:'Even, counted breathing. In four, hold four, out four, hold four.',steps:[
-  {say:"Sit tall but relaxed. Let your hands rest, and let your eyes soften.",after:4},
-  {say:"We will breathe in a square. In for four, hold for four, out for four, hold for four. Follow the circle.",after:5},
-  {breath:{in:4,h1:4,out:4,h2:4,cycles:8}},
-  {say:"Now let the pattern go. Breathe naturally, and notice how you feel.",after:20},
-  {say:"Take one more deep breath in through your nose, and slowly out.",after:6},
-  {say:"Whenever you are ready, return to your day.",after:0}
-]},
-{id:'scan',name:'Body scan',length:'About 8 min',blurb:'Move attention slowly from your feet to your head.',steps:[
+{id:'scan',name:'Body scan',length:'About 5 min',blurb:'Move attention slowly from your feet to your head.',steps:[
   {say:"Settle into a comfortable position and let your eyes close. This is a time to notice, not to fix anything.",after:6},
   {breath:{in:4,h1:0,out:6,h2:0,cycles:3}},
   {say:"Bring your attention to your feet. Notice any warmth, coolness, or tingling. There is no need to change anything.",after:14},
@@ -541,10 +565,17 @@ async function breathe(b,token){
   try{
     for(var c=0;c<b.cycles;c++){
       setCaption('Round '+(c+1)+' of '+b.cycles);
-      await phase('Breathe in',b.in,1,token,'in');
-      if(b.h1)await phase('Hold',b.h1,1,token);
-      await phase('Breathe out',b.out,0.62,token,'out');
-      if(b.h2)await phase('Hold',b.h2,0.62,token);
+      if(b.sigh){
+        await phase('Breathe in',b.in,0.88,token,'in');
+        await phase('A little more',b.top,1,token);
+        await phase('Slowly out',b.out,0.62,token,'out');
+        if(b.h2)await phase('Rest',b.h2,0.62,token);
+      }else{
+        await phase('Breathe in',b.in,1,token,'in');
+        if(b.h1)await phase('Hold',b.h1,1,token);
+        await phase('Breathe out',b.out,0.62,token,'out');
+        if(b.h2)await phase('Hold',b.h2,0.62,token);
+      }
     }
   }finally{
     orbBreathEnd();
