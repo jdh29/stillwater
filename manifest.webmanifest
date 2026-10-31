@@ -1,0 +1,14 @@
+{
+  "name": "Stillwater",
+  "short_name": "Stillwater",
+  "description": "Guided meditation over a sound bed you mix yourself.",
+  "start_url": "./",
+  "scope": "./",
+  "display": "standalone",
+  "orientation": "portrait",
+  "background_color": "#0e1a21",
+  "theme_color": "#0e1a21",
+  "icons": [
+    { "src": "icon-512.png", "sizes": "512x512", "type": "image/png", "purpose": "any" }
+  ]
+}

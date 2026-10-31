@@ -1,0 +1,56 @@
+/* Stillwater service worker.
+   Bump CACHE (v1 -> v2 ...) whenever you upload a new index.html,
+   so installed copies pick up the update. */
+var CACHE = 'stillwater-v1';
+var ASSETS = [
+  './',
+  './index.html',
+  './manifest.webmanifest',
+  './icon-512.png',
+  './apple-touch-icon.png'
+];
+
+self.addEventListener('install', function (e) {
+  e.waitUntil(
+    caches.open(CACHE)
+      .then(function (c) { return c.addAll(ASSETS); })
+      .then(function () { return self.skipWaiting(); })
+  );
+});
+
+self.addEventListener('activate', function (e) {
+  e.waitUntil(
+    caches.keys()
+      .then(function (keys) {
+        return Promise.all(keys.filter(function (k) { return k !== CACHE; })
+          .map(function (k) { return caches.delete(k); }));
+      })
+      .then(function () { return self.clients.claim(); })
+  );
+});
+
+/* Cache first for instant, offline-safe loads; refresh the cache in the
+   background whenever the network is reachable. */
+self.addEventListener('fetch', function (e) {
+  var req = e.request;
+  if (req.method !== 'GET') return;
+  var url = new URL(req.url);
+  if (url.origin !== self.location.origin) return;
+
+  e.respondWith(
+    caches.match(req, { ignoreSearch: true }).then(function (hit) {
+      var net = fetch(req, { cache: 'no-cache' }).then(function (res) {
+        if (res && res.ok) {
+          var copy = res.clone();
+          caches.open(CACHE).then(function (c) { c.put(req, copy); });
+        }
+        return res;
+      });
+      if (hit) {
+        net.catch(function () {});
+        return hit;
+      }
+      return net.catch(function () { return caches.match('./index.html'); });
+    })
+  );
+});
