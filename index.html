@@ -105,6 +105,7 @@ select option{color:#000}
 #cue{font:400 31px/1.2 var(--serif);text-align:center;min-height:1.3em}
 #cap{color:var(--fog);font-size:17px;line-height:1.5;text-align:center;max-width:32ch;min-height:5em;margin-top:12px}
 #clock{color:var(--fog);font-size:14px;font-variant-numeric:tabular-nums;margin-bottom:8px}
+.warn{color:#e6cfae;font-size:14px;line-height:1.4;text-align:center;max-width:34ch;min-height:1.4em;margin-top:6px}
 .track{width:100%;height:3px;background:rgba(220,231,228,.18);border-radius:2px;overflow:hidden}
 #fill{height:100%;width:0;background:var(--lichen);transition:width .8s linear}
 .controls{display:flex;gap:12px;margin:22px 0 10px}
@@ -153,6 +154,9 @@ select option{color:#000}
   <h2>Voice and cues</h2>
   <label class="switch"><input type="checkbox" id="voiceOn"><span>Spoken guidance</span></label>
   <label class="switch"><input type="checkbox" id="tonesOn"><span>Soft tones for breathing</span></label>
+  <label class="switch"><input type="checkbox" id="deviceVoice"><span>Use device voice when a recording is missing</span></label>
+  <p class="note" id="recNote"></p>
+  <p class="note" style="margin-top:14px">Device voice options (only used if the setting above is on):</p>
   <div class="row wide" style="margin-top:8px">
     <select id="voiceSel" aria-label="Voice"></select>
   </div>
@@ -173,6 +177,7 @@ select option{color:#000}
     <div class="orbwrap"><div class="orb idle" id="orb"></div></div>
     <div id="cue"></div>
     <div id="cap" aria-live="off"></div>
+    <div id="warn" class="warn"></div>
   </div>
   <div id="clock">0:00</div>
   <div class="track"><div id="fill"></div></div>
@@ -258,7 +263,7 @@ var SESSIONS=[
 
 /* ================= State ================= */
 var LS_KEY='stillwater.v1';
-var S={vol:{rain:0.5,ocean:0,wind:0,drone:0.35},master:0.8,voiceOn:true,tones:true,voiceName:'',rate:0.82};
+var S={vol:{rain:0.5,ocean:0,wind:0,drone:0.35},master:0.8,voiceOn:true,tones:true,deviceVoice:false,voiceName:'',rate:0.82};
 var BASE={rain:0.5,ocean:0.9,wind:0.5,drone:0.22};
 var CANCEL={cancel:true};
 var $=function(id){return document.getElementById(id);};
@@ -266,14 +271,14 @@ var hasSpeech=('speechSynthesis' in window)&&('SpeechSynthesisUtterance' in wind
 
 var runId=0, paused=false, inSession=false, state='idle', previewOn=false;
 var elapsed=0, timedTotal=0, breathing=false, speechUnlocked=false;
-var ctx=null, comp, master, fade, duck, bowlBus, layers={}, suspendTimer=null, keepEl=null;
+var ctx=null, comp, master, fade, duck, bowlBus, voiceBus, layers={}, suspendTimer=null, keepEl=null, bufCache={};
 
 function load(){
   try{
     var j=JSON.parse(localStorage.getItem(LS_KEY)||'null');
     if(j){
       if(j.vol){for(var k in j.vol){S.vol[k]=j.vol[k];}}
-      ['master','voiceOn','tones','voiceName','rate'].forEach(function(key){if(j[key]!==undefined)S[key]=j[key];});
+      ['master','voiceOn','tones','deviceVoice','voiceName','rate'].forEach(function(key){if(j[key]!==undefined)S[key]=j[key];});
     }
   }catch(e){}
 }
@@ -329,6 +334,7 @@ function ensureCtx(){
   fade=ctx.createGain(); fade.gain.value=0; fade.connect(master);
   duck=ctx.createGain(); duck.gain.value=1; duck.connect(fade);
   bowlBus=ctx.createGain(); bowlBus.gain.value=1; bowlBus.connect(master);
+  voiceBus=ctx.createGain(); voiceBus.gain.value=1; voiceBus.connect(comp);
 
   var pink=makeNoise('pink'), brown=makeNoise('brown'), out, hp, lp, bp, g;
 
@@ -389,14 +395,14 @@ function scheduleSuspend(){
     if(ctx&&!previewOn&&!inSession){ctx.suspend();}
   },2500);
 }
-function bowl(f){
+function bowl(f,vol){
   if(!ctx)return;
   var t=ctx.currentTime;
   [[1,1,7],[2.76,0.45,5],[5.4,0.2,3.5]].forEach(function(p){
     var o=ctx.createOscillator(), g=ctx.createGain();
     o.type='sine'; o.frequency.value=f*p[0];
     g.gain.setValueAtTime(0.0001,t);
-    g.gain.exponentialRampToValueAtTime(0.22*p[1],t+0.02);
+    g.gain.exponentialRampToValueAtTime(0.22*p[1]*(vol||1),t+0.02);
     g.gain.exponentialRampToValueAtTime(0.0001,t+p[2]);
     o.connect(g); g.connect(bowlBus); o.start(t); o.stop(t+p[2]+0.1);
   });
@@ -465,9 +471,10 @@ function loadVoices(){
   });
   var cur=getVoice();
   if(cur){sel.value=cur.name;}
-  $('voiceNote').textContent=voices.length?
+  voiceNoteText=voices.length?
     'Premium and enhanced voices installed on your device are not always shared with web apps. These are the standard voices available here.':
     'No English voices found yet. Spoken guidance will show as text only.';
+  $('voiceNote').textContent=voiceNoteText;
 }
 function getVoice(){
   var i;
@@ -475,25 +482,42 @@ function getVoice(){
   for(i=0;i<voices.length;i++){if(/premium|enhanced/i.test(voices[i].name))return voices[i];}
   return voices[0]||null;
 }
-function speakOnce(text,token){
+var voiceNoteText='';
+function speakOnce(text,token,warn){
   return new Promise(function(res){
-    var u=new SpeechSynthesisUtterance(text), v=getVoice(), done=false, fb, poll;
+    var ss=window.speechSynthesis;
+    var u=new SpeechSynthesisUtterance(text), v=getVoice(), done=false, started=false, fb, chk, poll;
     if(v){u.voice=v; u.lang=v.lang;} else {u.lang='en-AU';}
     u.rate=S.rate; u.pitch=0.95; u.volume=1;
     function fin(r){
       if(done)return; done=true;
-      clearTimeout(fb); clearInterval(poll); setDuck(false); res(r);
+      clearTimeout(fb); clearTimeout(chk); clearInterval(poll); setDuck(false); res(r);
     }
+    u.onstart=function(){started=true; if(warn)warn('');};
     u.onend=function(){fin('done');};
-    u.onerror=function(){fin('done');};
+    u.onerror=function(){
+      if(!started){
+        if(warn)warn('The voice could not start. Check your silent switch and volume, then try Hear voice on the main screen.');
+        fin('failed');
+      }else{fin('done');}
+    };
     var words=text.split(/\s+/).length;
     fb=setTimeout(function(){fin('done');},(words/(1.2*S.rate))*1000+5000);
+    chk=setTimeout(function(){
+      if(!started&&!done&&warn)warn('The voice has not started. Check your silent switch and volume.');
+    },5000);
     poll=setInterval(function(){
-      if(runId!==token){fin('cancel'); window.speechSynthesis.cancel();}
-      else if(paused){fin('paused'); window.speechSynthesis.cancel();}
+      if(runId!==token){fin('cancel'); ss.cancel();}
+      else if(paused){fin('paused'); ss.cancel();}
     },150);
     setDuck(true);
-    window.speechSynthesis.speak(u);
+    try{ss.resume();}catch(e){}
+    if(ss.speaking||ss.pending){
+      ss.cancel();
+      setTimeout(function(){if(!done)ss.speak(u);},120);
+    }else{
+      ss.speak(u);
+    }
   });
 }
 
@@ -528,18 +552,77 @@ function waitResume(token){
     })();
   });
 }
-async function sayStep(text,token){
+/* ---- Recorded voice (audio files) ---- */
+function getBuffer(url){
+  if(!url||!ctx)return Promise.resolve(null);
+  if(bufCache[url])return bufCache[url];
+  bufCache[url]=fetch(url).then(function(r){
+    var ct=r.headers.get('content-type')||'';
+    if(!r.ok||/text\/html/i.test(ct))throw new Error('missing');
+    return r.arrayBuffer();
+  }).then(function(ab){
+    return new Promise(function(ok,err){
+      var p=ctx.decodeAudioData(ab,ok,err);
+      if(p&&p.catch)p.catch(err);
+    });
+  }).catch(function(){return null;});
+  return bufCache[url];
+}
+function playBuffer(buf,token){
+  return new Promise(function(res){
+    var src=ctx.createBufferSource(), done=false, poll;
+    src.buffer=buf; src.connect(voiceBus);
+    function fin(r){
+      if(done)return; done=true;
+      clearInterval(poll);
+      try{src.stop();}catch(e){}
+      setDuck(false); res(r);
+    }
+    src.onended=function(){fin('done');};
+    poll=setInterval(function(){
+      if(runId!==token)fin('cancel');
+      else if(paused)fin('paused');
+    },150);
+    setDuck(true);
+    src.start();
+  });
+}
+function showWarn(m){$('warn').textContent=m||'';}
+async function sayStep(st,token){
+  var text=st.say;
   setCue(''); setCaption(text);
-  if(S.voiceOn&&hasSpeech&&voices.length){
+  var readTime=Math.max(3,text.split(/\s+/).length/2.4);
+  if(!S.voiceOn){await sleep(readTime,token); return;}
+
+  /* 1. Recorded voice, if a file exists */
+  var buf=await getBuffer(st.audio);
+  if(runId!==token)throw CANCEL;
+  if(buf){
     while(true){
-      var r=await speakOnce(text,token);
-      if(r==='cancel')throw CANCEL;
-      if(r==='paused'){await waitResume(token); continue;}
+      var r1=await playBuffer(buf,token);
+      if(r1==='cancel')throw CANCEL;
+      if(r1==='paused'){await waitResume(token); continue;}
       break;
     }
-  }else{
-    await sleep(Math.max(3,text.split(/\s+/).length/2.4),token);
+    delete bufCache[st.audio];
+    return;
   }
+
+  /* 2. Device voice, only if switched on */
+  if(S.deviceVoice&&hasSpeech&&voices.length){
+    while(true){
+      var r=await speakOnce(text,token,showWarn);
+      if(r==='cancel')throw CANCEL;
+      if(r==='paused'){await waitResume(token); continue;}
+      if(r==='failed'){await sleep(readTime,token);}
+      break;
+    }
+    return;
+  }
+
+  /* 3. No recording: soft chime, then time to read */
+  bowl(523,0.3);
+  await sleep(readTime,token);
 }
 function orbBreathStart(){
   breathing=true;
@@ -592,7 +675,7 @@ function enterPlayer(name,total){
   elapsed=0; timedTotal=total||0; state='running'; paused=false;
   document.body.classList.remove('paused');
   clockEl.textContent=timedTotal?fmt(timedTotal):'0:00';
-  setProgress(0); setCue(''); setCaption('');
+  setProgress(0); setCue(''); setCaption(''); showWarn('');
   pauseBtn.textContent='Pause'; endBtn.classList.remove('hidden');
   orb.style.transform=''; orb.style.transitionDuration=''; orb.classList.add('idle');
   breathing=false; inSession=true; previewOn=false; syncPreviewBtn();
@@ -613,7 +696,10 @@ async function startGuided(s){
     for(var i=0;i<s.steps.length;i++){
       setProgress(i/s.steps.length);
       var st=s.steps[i];
-      if(st.say)await sayStep(st.say,token);
+      for(var j=i+1;j<=i+3&&j<s.steps.length;j++){
+        if(s.steps[j].audio)getBuffer(s.steps[j].audio);
+      }
+      if(st.say)await sayStep(st,token);
       if(st.breath)await breathe(st.breath,token);
       if(st.after)await sleep(st.after,token);
     }
@@ -637,7 +723,7 @@ async function startTimed(min){
   }catch(e){if(e!==CANCEL)throw e;}
 }
 function goHome(){
-  runId++; inSession=false; state='idle'; paused=false; breathing=false;
+  runId++; inSession=false; state='idle'; paused=false; breathing=false; bufCache={};
   document.body.classList.remove('paused');
   if(hasSpeech){try{window.speechSynthesis.cancel();}catch(e){}}
   stopKeep(); previewOn=false; syncPreviewBtn();
@@ -653,11 +739,45 @@ setInterval(function(){
   else{clockEl.textContent=fmt(elapsed);}
 },1000);
 
+/* ================= Recorded voice check ================= */
+function checkRecordings(){
+  var results={}, queue=[], idx=0, active=0;
+  SESSIONS.forEach(function(sess){
+    results[sess.id]=0;
+    sess.steps.forEach(function(st){if(st.audio)queue.push({id:sess.id,url:st.audio});});
+  });
+  function report(){
+    var any=false, parts=SESSIONS.map(function(sess){
+      var total=sess.steps.filter(function(x){return x.say;}).length;
+      if(results[sess.id])any=true;
+      return sess.name+' '+results[sess.id]+' of '+total;
+    });
+    $('recNote').textContent=any?
+      'Recorded voice found: '+parts.join(', ')+'.':
+      'No recorded voice files found yet. Sessions show text with a soft chime for each line.';
+  }
+  function next(){
+    if(idx>=queue.length){if(active===0)report(); return;}
+    var q=queue[idx++]; active++;
+    fetch(q.url).then(function(r){
+      var ct=r.headers.get('content-type')||'';
+      if(r.ok&&!/text\/html/i.test(ct)){results[q.id]++; return r.arrayBuffer();}
+    }).catch(function(){}).then(function(){active--; next();});
+  }
+  for(var k=0;k<3;k++)next();
+}
+
 /* ================= UI wiring ================= */
 function syncPreviewBtn(){$('previewBtn').textContent=previewOn?'Stop sounds':'Play sounds';}
 
 function build(){
   load();
+  SESSIONS.forEach(function(sess){
+    var n=0;
+    sess.steps.forEach(function(st){
+      if(st.say){n++; st.audio='audio/'+sess.id+'-'+(n<10?'0':'')+n+'.mp3';}
+    });
+  });
   var list=$('sessions');
   SESSIONS.forEach(function(s){
     var b=document.createElement('button');
@@ -688,6 +808,8 @@ function build(){
 
   var vo=$('voiceOn'); vo.checked=!!S.voiceOn;
   vo.addEventListener('change',function(){S.voiceOn=vo.checked; save();});
+  var dv=$('deviceVoice'); dv.checked=!!S.deviceVoice;
+  dv.addEventListener('change',function(){S.deviceVoice=dv.checked; save();});
   var to=$('tonesOn'); to.checked=!!S.tones;
   to.addEventListener('change',function(){S.tones=to.checked; save();});
   var pace=$('pace'); pace.value=S.rate;
@@ -698,7 +820,9 @@ function build(){
     unlock();
     try{window.speechSynthesis.cancel();}catch(e){}
     setTimeout(function(){
-      speakOnce('This is how I will sound. Let your shoulders drop, and breathe out slowly.',runId);
+      speakOnce('This is how I will sound. Let your shoulders drop, and breathe out slowly.',runId,function(m){
+        $('voiceNote').textContent=m||voiceNoteText;
+      });
     },120);
   });
 
@@ -720,6 +844,8 @@ function build(){
   }
 }
 build();
+
+setTimeout(checkRecordings,1500);
 
 /* Offline support */
 if('serviceWorker' in navigator){
