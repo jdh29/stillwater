@@ -553,12 +553,22 @@ function waitResume(token){
   });
 }
 /* ---- Recorded voice (audio files) ---- */
+function fetchAudio(url){
+  var tries=[url,url+'.mp3'];
+  function attempt(i){
+    if(i>=tries.length)return Promise.reject(new Error('missing'));
+    return fetch(tries[i]).then(function(r){
+      var ct=r.headers.get('content-type')||'';
+      if(!r.ok||/text\/html/i.test(ct))throw new Error('missing');
+      return r;
+    }).catch(function(){return attempt(i+1);});
+  }
+  return attempt(0);
+}
 function getBuffer(url){
   if(!url||!ctx)return Promise.resolve(null);
   if(bufCache[url])return bufCache[url];
-  bufCache[url]=fetch(url).then(function(r){
-    var ct=r.headers.get('content-type')||'';
-    if(!r.ok||/text\/html/i.test(ct))throw new Error('missing');
+  bufCache[url]=fetchAudio(url).then(function(r){
     return r.arrayBuffer();
   }).then(function(ab){
     return new Promise(function(ok,err){
@@ -759,9 +769,8 @@ function checkRecordings(){
   function next(){
     if(idx>=queue.length){if(active===0)report(); return;}
     var q=queue[idx++]; active++;
-    fetch(q.url).then(function(r){
-      var ct=r.headers.get('content-type')||'';
-      if(r.ok&&!/text\/html/i.test(ct)){results[q.id]++; return r.arrayBuffer();}
+    fetchAudio(q.url).then(function(r){
+      results[q.id]++; return r.arrayBuffer();
     }).catch(function(){}).then(function(){active--; next();});
   }
   for(var k=0;k<3;k++)next();
