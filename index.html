@@ -106,6 +106,7 @@ select option{color:#000}
 #cap{color:var(--fog);font-size:17px;line-height:1.5;text-align:center;max-width:32ch;min-height:5em;margin-top:12px}
 #clock{color:var(--fog);font-size:14px;font-variant-numeric:tabular-nums;margin-bottom:8px}
 .warn{color:#e6cfae;font-size:14px;line-height:1.4;text-align:center;max-width:34ch;min-height:1.4em;margin-top:6px}
+.btn.resume{margin-top:12px;border-color:#e6cfae;color:#e6cfae}
 .track{width:100%;height:3px;background:rgba(220,231,228,.18);border-radius:2px;overflow:hidden}
 #fill{height:100%;width:0;background:var(--lichen);transition:width .8s linear}
 .controls{display:flex;gap:12px;margin:22px 0 10px}
@@ -153,7 +154,7 @@ select option{color:#000}
 
   <h2>Voice and cues</h2>
   <label class="switch"><input type="checkbox" id="voiceOn"><span>Spoken guidance</span></label>
-  <label class="switch"><input type="checkbox" id="tonesOn"><span>Soft tones for breathing</span></label>
+  <label class="switch"><input type="checkbox" id="tonesOn"><span>Breathing tones (rising in, falling out)</span></label>
   <label class="switch"><input type="checkbox" id="deviceVoice"><span>Use device voice when a recording is missing</span></label>
   <p class="note" id="recNote"></p>
   <p class="note" style="margin-top:14px">Device voice options (only used if the setting above is on):</p>
@@ -178,6 +179,7 @@ select option{color:#000}
     <div id="cue"></div>
     <div id="cap" aria-live="off"></div>
     <div id="warn" class="warn"></div>
+    <button class="btn resume hidden" id="resumeBtn" type="button">Tap to restart audio</button>
   </div>
   <div id="clock">0:00</div>
   <div class="track"><div id="fill"></div></div>
@@ -407,16 +409,44 @@ function bowl(f,vol){
     o.connect(g); g.connect(bowlBus); o.start(t); o.stop(t+p[2]+0.1);
   });
 }
-function cueTone(dir,sec){
-  if(!ctx||!S.tones)return;
-  var t=ctx.currentTime, o=ctx.createOscillator(), g=ctx.createGain();
-  var a=dir==='in'?196:294, b=dir==='in'?294:196;
-  o.type='sine';
-  o.frequency.setValueAtTime(a,t); o.frequency.linearRampToValueAtTime(b,t+sec);
-  g.gain.setValueAtTime(0.0001,t);
-  g.gain.linearRampToValueAtTime(0.05,t+Math.min(1,sec*0.3));
-  g.gain.linearRampToValueAtTime(0.0001,t+sec);
-  o.connect(g); g.connect(bowlBus); o.start(t); o.stop(t+sec+0.1);
+/* Breathing tones, so the breath can be followed with eyes closed.
+   in:  a brighter tone that rises and swells for the whole inhale
+   top: a short, higher lift for the extra sip of air
+   out: a lower, warmer tone that falls and fades for the whole exhale
+   Holds and rests are silent. */
+function cueTone(kind,sec){
+  if(!ctx||!S.tones||!(sec>0))return;
+  var spec={
+    'in': {f0:220,f1:330,peak:0.12,bright:0.3,lp:2400},
+    'top':{f0:330,f1:392,peak:0.10,bright:0.3,lp:2400},
+    'out':{f0:247,f1:147,peak:0.13,bright:0,lp:900}
+  }[kind];
+  if(!spec)return;
+  var t=ctx.currentTime+0.02, end=t+sec;
+  var att=Math.min(0.35,sec*0.25), rel=Math.min(0.5,sec*0.25);
+  var out=ctx.createGain(), lp=ctx.createBiquadFilter();
+  lp.type='lowpass'; lp.frequency.value=spec.lp;
+  lp.connect(out); out.connect(bowlBus);
+  out.gain.setValueAtTime(0.0001,t);
+  if(kind==='out'){
+    out.gain.exponentialRampToValueAtTime(spec.peak,t+att);
+    out.gain.exponentialRampToValueAtTime(spec.peak*0.3,end-rel);
+    out.gain.exponentialRampToValueAtTime(0.0001,end);
+  }else{
+    out.gain.exponentialRampToValueAtTime(spec.peak*0.45,t+att);
+    out.gain.linearRampToValueAtTime(spec.peak,end-rel);
+    out.gain.exponentialRampToValueAtTime(0.0001,end);
+  }
+  function osc(mult,level,type){
+    var o=ctx.createOscillator(), g=ctx.createGain();
+    o.type=type; g.gain.value=level;
+    o.frequency.setValueAtTime(spec.f0*mult,t);
+    o.frequency.exponentialRampToValueAtTime(spec.f1*mult,end);
+    o.connect(g); g.connect(lp);
+    o.start(t); o.stop(end+0.05);
+  }
+  osc(1,1,'sine');
+  if(spec.bright)osc(2,spec.bright,'triangle');
 }
 
 /* Keeps iOS in "playback" mode so the silent switch does not mute sound */
@@ -568,7 +598,7 @@ function fetchAudio(url){
 function getBuffer(url){
   if(!url||!ctx)return Promise.resolve(null);
   if(bufCache[url])return bufCache[url];
-  bufCache[url]=fetchAudio(url).then(function(r){
+  var work=fetchAudio(url).then(function(r){
     return r.arrayBuffer();
   }).then(function(ab){
     return new Promise(function(ok,err){
@@ -576,28 +606,67 @@ function getBuffer(url){
       if(p&&p.catch)p.catch(err);
     });
   }).catch(function(){return null;});
+  var timeout=new Promise(function(r){setTimeout(function(){r(null);},12000);});
+  bufCache[url]=Promise.race([work,timeout]);
   return bufCache[url];
+}
+/* Make sure the audio engine is actually running (iOS can pause it). */
+function ensureRunning(){
+  if(!ctx)return Promise.resolve(false);
+  if(ctx.state==='running')return Promise.resolve(true);
+  var p=null;
+  try{p=ctx.resume();}catch(e){}
+  return Promise.race([
+    Promise.resolve(p).then(function(){return ctx.state==='running';},function(){return false;}),
+    new Promise(function(r){setTimeout(function(){r(ctx.state==='running');},1200);})
+  ]);
+}
+/* Wait until the audio clock is moving again (after a tap on the banner if needed). */
+function waitForAudio(token){
+  return new Promise(function(res,rej){
+    var last=ctx?ctx.currentTime:0;
+    showResume(true);
+    (function t(){
+      if(runId!==token){rej(CANCEL);return;}
+      var now=ctx?ctx.currentTime:0;
+      if(!paused&&now-last>0.1){showResume(false); res(); return;}
+      last=now;
+      try{if(ctx&&ctx.state!=='running')ctx.resume();}catch(e){}
+      setTimeout(t,300);
+    })();
+  });
 }
 function playBuffer(buf,token){
   return new Promise(function(res){
-    var src=ctx.createBufferSource(), done=false, poll;
-    src.buffer=buf; src.connect(voiceBus);
+    var src=null, done=false, poll, guard, startCheck;
     function fin(r){
       if(done)return; done=true;
-      clearInterval(poll);
-      try{src.stop();}catch(e){}
+      clearInterval(poll); clearTimeout(guard); clearTimeout(startCheck);
+      try{if(src)src.stop();}catch(e){}
       setDuck(false); res(r);
     }
-    src.onended=function(){fin('done');};
     poll=setInterval(function(){
       if(runId!==token)fin('cancel');
       else if(paused)fin('paused');
     },150);
     setDuck(true);
-    src.start();
+    ensureRunning().then(function(){
+      if(done)return;
+      src=ctx.createBufferSource(); src.buffer=buf; src.connect(voiceBus);
+      src.onended=function(){fin('done');};
+      var t0=ctx.currentTime;
+      src.start();
+      /* If the audio clock is not moving, iOS has paused audio: report it */
+      startCheck=setTimeout(function(){
+        if(!done&&ctx.currentTime-t0<0.2)fin('stalled');
+      },1500);
+      /* Never wait forever for a line to finish */
+      guard=setTimeout(function(){fin('done');},(buf.duration+4)*1000);
+    });
   });
 }
 function showWarn(m){$('warn').textContent=m||'';}
+function showResume(on){$('resumeBtn').classList.toggle('hidden',!on);}
 async function sayStep(st,token){
   var text=st.say;
   setCue(''); setCaption(text);
@@ -612,11 +681,13 @@ async function sayStep(st,token){
       var r1=await playBuffer(buf,token);
       if(r1==='cancel')throw CANCEL;
       if(r1==='paused'){await waitResume(token); continue;}
+      if(r1==='stalled'){await waitForAudio(token); continue;}
       break;
     }
     delete bufCache[st.audio];
     return;
   }
+  delete bufCache[st.audio];
 
   /* 2. Device voice, only if switched on */
   if(S.deviceVoice&&hasSpeech&&voices.length){
@@ -663,7 +734,7 @@ async function breathe(b,token){
       setCaption('Round '+(c+1)+' of '+b.cycles);
       if(b.sigh){
         await phase('Breathe in',b.in,0.88,token,'in');
-        await phase('A little more',b.top,1,token);
+        await phase('A little more',b.top,1,token,'top');
         await phase('Slowly out',b.out,0.62,token,'out');
         if(b.h2)await phase('Rest',b.h2,0.62,token);
       }else{
@@ -747,6 +818,21 @@ setInterval(function(){
   elapsed++;
   if(timedTotal){clockEl.textContent=fmt(timedTotal-elapsed); setProgress(elapsed/timedTotal);}
   else{clockEl.textContent=fmt(elapsed);}
+},1000);
+
+/* ================= Audio watchdog ================= */
+var lastClock=0, stallCount=0;
+setInterval(function(){
+  if(!inSession||!ctx){stallCount=0; showResume(false); return;}
+  var now=ctx.currentTime;
+  if(now-lastClock<0.3){
+    stallCount++;
+    try{ctx.resume();}catch(e){}
+  }else{
+    stallCount=0;
+  }
+  lastClock=now;
+  showResume(stallCount>=2);
 },1000);
 
 /* ================= Recorded voice check ================= */
@@ -842,6 +928,13 @@ function build(){
     document.body.classList.toggle('paused',paused);
   });
   endBtn.addEventListener('click',goHome);
+  $('resumeBtn').addEventListener('click',function(){
+    unlock();
+    if(ctx){try{ctx.resume();}catch(e){}}
+  });
+  document.addEventListener('visibilitychange',function(){
+    if(!document.hidden&&ctx&&(inSession||previewOn)){startKeep(); ensureRunning();}
+  });
 
   if(hasSpeech){
     loadVoices();
