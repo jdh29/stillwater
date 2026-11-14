@@ -154,7 +154,7 @@ select option{color:#000}
 
   <h2>Voice and cues</h2>
   <label class="switch"><input type="checkbox" id="voiceOn"><span>Spoken guidance</span></label>
-  <label class="switch"><input type="checkbox" id="tonesOn"><span>Breathing tones (rising in, falling out)</span></label>
+  <label class="switch"><input type="checkbox" id="tonesOn"><span>Breathing tones (rising in, pulse hold, falling out)</span></label>
   <label class="switch"><input type="checkbox" id="deviceVoice"><span>Use device voice when a recording is missing</span></label>
   <p class="note" id="recNote"></p>
   <p class="note" style="margin-top:14px">Device voice options (only used if the setting above is on):</p>
@@ -266,36 +266,18 @@ var SESSIONS=[
   {say:"Take a deeper breath, and begin to move your fingers and toes.",after:5},
   {say:"When you are ready, open your eyes, and carry your intention with you.",after:0}
 ]},
-{id:'settle',name:'Settle',length:'About 4 min',blurb:'A gentle arrival. Slow breaths, then softening the body.',steps:[
-  {say:"Welcome. Find a comfortable position, and let your eyes close, or rest your gaze softly on one spot.",after:5},
-  {say:"There is nothing you need to do right now, and nowhere else you need to be.",after:6},
-  {say:"Take a slow breath in through your nose.",after:3},
-  {say:"And let it go, slowly, through your mouth.",after:5},
-  {breath:{in:4,h1:0,out:6,h2:0,cycles:5}},
-  {say:"Now let your breathing return to its own natural rhythm. Notice the weight of your body, supported by whatever is beneath you.",after:10},
-  {say:"Feel your shoulders. Let them drop, away from your ears.",after:10},
-  {say:"Soften your jaw. Let your tongue rest. Let your forehead smooth out.",after:12},
-  {say:"Notice the sounds around you, without needing to name them or follow them. They come, and they pass.",after:15},
-  {say:"If your mind wanders, that is completely normal. Simply notice, and gently return to the breath.",after:15},
-  {say:"Stay here for a few moments. Just breathing.",after:30},
-  {say:"Begin to deepen your breath. Gently move your fingers and your toes.",after:6},
-  {say:"When you are ready, open your eyes. Carry this calm with you.",after:0}
-]},
-{id:'scan',name:'Body scan',length:'About 5 min',blurb:'Move attention slowly from your feet to your head.',steps:[
-  {say:"Settle into a comfortable position and let your eyes close. This is a time to notice, not to fix anything.",after:6},
-  {breath:{in:4,h1:0,out:6,h2:0,cycles:3}},
-  {say:"Bring your attention to your feet. Notice any warmth, coolness, or tingling. There is no need to change anything.",after:14},
-  {say:"Move up to your lower legs and knees. Let them feel heavy.",after:14},
-  {say:"Your thighs and hips. Let their weight sink down.",after:14},
-  {say:"Your belly. Let it rise and fall without effort.",after:14},
-  {say:"Your chest and your back. Notice your breath moving there.",after:14},
-  {say:"Your hands and fingers. Let them be loose and open.",after:12},
-  {say:"Your arms and shoulders. Let go of any holding.",after:14},
-  {say:"Your neck and throat. Let them soften.",after:12},
-  {say:"Your face. The jaw, the eyes, the space between your eyebrows.",after:14},
-  {say:"Now feel your whole body at once, breathing, resting.",after:25},
-  {say:"Take a deeper breath. Begin to move your fingers and toes.",after:6},
-  {say:"When you are ready, open your eyes.",after:0}
+{id:'box',name:'Box breathing',length:'About 6 min',blurb:'Even, counted breathing in four equal sides: in, hold, out, hold. Easy to follow with your eyes closed.',steps:[
+  {say:"Welcome. Sit tall but relaxed, rest your hands, and let your eyes close.",after:4},
+  {say:"Box breathing has four equal parts, each four seconds long. Breathe in, hold, breathe out, and hold again, like tracing the four sides of a square.",after:3},
+  {say:"You can follow the tones with your eyes closed. A rising tone means breathe in. A soft, steady pulse means hold. A falling tone means breathe out. Each pulse is one second.",after:3},
+  {say:"Let us begin. Breathe out fully first, and follow the next rising tone.",after:2},
+  {breath:{in:4,h1:4,out:4,h2:4,cycles:6}},
+  {say:"Keep going. Let the breath be smooth and quiet, never strained. If a hold feels too long, simply shorten it.",after:2},
+  {breath:{in:4,h1:4,out:4,h2:4,cycles:8}},
+  {say:"Last few rounds. Let your shoulders stay soft and your face relaxed.",after:2},
+  {breath:{in:4,h1:4,out:4,h2:4,cycles:4}},
+  {say:"Now let the pattern go, and breathe naturally. Notice how steady and calm you feel.",after:20},
+  {say:"When you are ready, open your eyes, and carry this calm with you.",after:0}
 ]}
 ];
 
@@ -455,7 +437,8 @@ function cueTone(kind,sec){
   var spec={
     'in': {f0:220,f1:330,peak:0.12,bright:0.3,lp:2400},
     'top':{f0:330,f1:392,peak:0.10,bright:0.3,lp:2400},
-    'out':{f0:247,f1:147,peak:0.13,bright:0,lp:900}
+    'out':{f0:247,f1:147,peak:0.13,bright:0,lp:900},
+    'hold':{f0:165,f1:165,peak:0.05,bright:0,lp:700}
   }[kind];
   if(!spec)return;
   var t=ctx.currentTime+0.02, end=t+sec;
@@ -464,7 +447,14 @@ function cueTone(kind,sec){
   lp.type='lowpass'; lp.frequency.value=spec.lp;
   lp.connect(out); out.connect(bowlBus);
   out.gain.setValueAtTime(0.0001,t);
-  if(kind==='out'){
+  if(kind==='hold'){
+    out.gain.exponentialRampToValueAtTime(spec.peak,t+att);
+    out.gain.setValueAtTime(spec.peak,end-rel);
+    out.gain.exponentialRampToValueAtTime(0.0001,end);
+    var pl=ctx.createOscillator(), pg=ctx.createGain();
+    pl.frequency.value=1; pg.gain.value=spec.peak*0.6;
+    pl.connect(pg); pg.connect(out.gain); pl.start(t); pl.stop(end);
+  }else if(kind==='out'){
     out.gain.exponentialRampToValueAtTime(spec.peak,t+att);
     out.gain.exponentialRampToValueAtTime(spec.peak*0.3,end-rel);
     out.gain.exponentialRampToValueAtTime(0.0001,end);
@@ -775,9 +765,9 @@ async function breathe(b,token){
         if(b.h2)await phase('Rest',b.h2,0.62,token);
       }else{
         await phase('Breathe in',b.in,1,token,'in');
-        if(b.h1)await phase('Hold',b.h1,1,token);
+        if(b.h1)await phase('Hold',b.h1,1,token,'hold');
         await phase('Breathe out',b.out,0.62,token,'out');
-        if(b.h2)await phase('Hold',b.h2,0.62,token);
+        if(b.h2)await phase('Hold',b.h2,0.62,token,'hold');
       }
     }
   }finally{
