@@ -1,7 +1,7 @@
 /* Stillwater service worker.
    Bump CACHE (v1 -> v2 ...) whenever you upload a new index.html,
    so installed copies pick up the update. */
-var CACHE = 'stillwater-v10';
+var CACHE = 'stillwater-v11';
 var ASSETS = [
   './',
   './index.html',
